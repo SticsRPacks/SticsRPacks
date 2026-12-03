@@ -195,8 +195,10 @@ The other fields of the `usms.xml` file are described in section 3.4.1 of the Ja
 get_formalism_list <- function(file, javastics) {
   library(XML)
   if (!missing(file)) {
-    stopifnot(file.exists(file),
-              length(file) == 1)
+    stopifnot(
+      file.exists(file),
+      length(file) == 1
+    )
   } else {
     stopifnot(!missing(javastics))
     file <- file.path(javastics, "example", "Ble_tec.xml")
@@ -561,14 +563,18 @@ Let us now add a new simulation without any nitrogen fertilization, and compare 
 ```{r, eval=FALSE}
 new_usm_name <- "Ble_ferti-N0"
 outF <- file.path(workspace, paste0(new_usm_name, "_tec.xml"))
-if(file.exists(outF)) file.remove(outF)
-set_param_xml(file.path(workspace, usm_details$ftec[1]),
-              "absolute_value/%", c(0, 0, 0),
-              outF)
+if (file.exists(outF)) file.remove(outF)
+set_param_xml(
+  file.path(workspace, usm_details$ftec[1]),
+  "absolute_value/%", c(0, 0, 0),
+  outF
+)
 Sys.glob(file.path(workspace, "*_tec.xml"))
 
-file.copy(from = file.path(workspace, "usms.xml"),
-          to = file.path(workspace, "init_usms.xml"))
+file.copy(
+  from = file.path(workspace, "usms.xml"),
+  to = file.path(workspace, "init_usms.xml")
+)
 initial_doseN <- tec_ferti[[1]][["absolute_value/%"]]
 param_df <- data.frame(
   usm_name = c(usm_name, new_usm_name),
@@ -577,8 +583,9 @@ param_df <- data.frame(
   doseN_3 = c(initial_doseN[3], 0)
 )
 gen_usms_xml(file.path(workspace, "usms.xml"),
-             param_df,
-             template = file.path(workspace, "init_usms.xml"))
+  param_df,
+  template = file.path(workspace, "init_usms.xml")
+)
 get_usms_list(file.path(workspace, "usms.xml"))
 gen_usms_xml2txt(javastics, workspace)
 
