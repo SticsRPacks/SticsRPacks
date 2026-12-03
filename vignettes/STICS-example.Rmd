@@ -1,0 +1,635 @@
+---
+title: "STICS example in R"
+author: "Timothée Flutre"
+affiliation: "INRAE - GQE"
+date: "`r Sys.Date()`"
+output:
+  html_document:
+    toc: true
+    toc_depth: 5
+    toc_float: true
+    number_sections: TRUE
+    code_folding: show
+vignette: >
+  %\VignetteIndexEntry{STICS example in R}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+params:
+  eval_vignette: "run" # "run" means "(re-)run everything" / "load" means "load precomputed variables"
+  path_to_JavaStics: "/home/tflutre/Documents/travail/src_ext/STICS/JavaSTICS-v11.0.0"
+  result_path: "/home/tflutre/Documents/travail/src/SticsRPacks/vignettes"
+  precomputedFile: "STICS-example_precomputed.rds"
+---
+
+<!--
+Steps to deploy this vignette:
+1) set "eval_vignette" to "run" when editing the vignette so that any new
+  precomputed variable is indeed saved into the rds file in inst/extdata
+2) keep it like that for R CMD build and INSTALL
+3) set "eval_vignette" to "load" and check that the vignette compiles properly
+-->
+
+```{r, eval=TRUE, include=FALSE}
+knitr::opts_chunk$set(
+  collapse = FALSE,
+  comment = "#>"
+)
+
+precomputed <- list()
+if (params$eval_vignette == "load") {
+  file_path <- system.file(file.path("extdata", params$precomputedFile),
+    package = "SticsRPacks"
+  )
+  stopifnot(file.exists(file_path))
+  precomputed <- readRDS(file_path)
+}
+
+javastics <- params$path_to_JavaStics
+
+## Useful function to work with params$eval_vignette:
+#' @param var_names character vector of variable names
+#' @param precomputed list of precomputed variables
+#' @param eval_vignette use get() if "run", assign() if "load"
+get_or_assign_var <- function(var_names, precomputed, eval_vignette, envir) {
+  stopifnot(eval_vignette %in% c("run", "load"))
+  for (var_name in var_names) {
+    if (eval_vignette == "run") {
+      precomputed[[var_name]] <- get(var_name, envir = envir)
+    } else if (eval_vignette == "load") {
+      assign(var_name, precomputed[[var_name]], envir = envir)
+    }
+  }
+  return(precomputed)
+}
+```
+
+```{r}
+library(SticsRPacks)
+library(ggplot2)
+```
+
+
+# Overview
+
+As explained in the documentation available on the main [website](https://stics.inrae.fr/eng), the STICS acronym stands for "Scientific, Technical and Interdisciplinary simulator of soil-Crop System functioning".
+More specifically, STICS is a generic soil-crop to support agro-ecosystem analysis, evaluation and design.
+It runs at a daily time-step and uses input variables related to climate, soil and the cropping system and its management.
+It can be described as a deterministic process-based model as well as a cropping system model.
+
+The model equations are implemented in Fortran, and a graphical interface named JavaSTICS is coded in Java.
+Both software are freely available for [download](https://stics.inrae.fr/eng/download) on the main website (after registration).
+Moreover, to ease the programmatic use of STICS, a set of R packages, named [SticsRPacks](https://sticsrpacks.github.io/SticsRPacks/), has been developped.
+
+The goal of this vignette is to **show how a new user, interested in STICS from an agronomic perspective, can quickly get familizarized with the model**, its required inputs and what outputs it can provide, **thanks to the functionalities from SticsRPacks**.
+However, by no means should you think that following this vignette can dispense of reading the STICS book as well as JavaSTICS and SticsRPacks documentation... ;-)
+
+
+
+# Set up the simulation
+
+Concretely, this vignette will take a single example among all of those provided in the JavaSTICS "example" directory.
+Below the "wheat" example is chosen, but feel free to copy-paste the code to another script and choose another example.
+
+## Choose a USM
+
+The USM acronym stands for "**unit of simulation**".
+
+Let us list all the example USMs provided with JavaSTICS:
+
+```{r, eval=params$eval_vignette == "run"}
+allUsmsFile <- file.path(javastics, "example", "usms.xml")
+usm_names <- get_usms_list(allUsmsFile)
+```
+
+```{r, echo=FALSE}
+precomputed <- get_or_assign_var("usm_names", precomputed, params$eval_vignette, environment())
+```
+
+```{r}
+length(usm_names)
+usm_names
+```
+
+In this vignette, we will choose `"wheat"`, but as a user, you may wish to choose another one (see the list above):
+```{r}
+usm_name <- "wheat"
+stopifnot(usm_name %in% usm_names)
+```
+
+## Prepare the working directory
+
+It is a good habit to start working from a new, clean directory, called a `workspace` in SticsRPacks.
+
+```{r, eval=params$eval_vignette == "run"}
+workspace <- file.path(tempdir(), paste0("vignette-STICS-example_", usm_name))
+if (dir.exists(workspace)) {
+  unlink(workspace, recursive = TRUE)
+}
+```
+
+The inputs required for STICS are often available in the XML format.
+All necessary XML files are listed and described in section 2.3 of the JavaSTICS documentation.
+
+Here they will be retrieved from the JavaStics example directory:
+```{r, eval=params$eval_vignette == "run"}
+extract_workspace(
+  from_workspace = file.path(javastics, "example"),
+  to_workspace = workspace,
+  javastics = params$path_to_JavaStics,
+  usm = usm_name
+)
+```
+
+## Explore the input files
+
+### Unit of simulation
+
+Let us start by retrieving the details of our USM:
+```{r, eval=params$eval_vignette == "run"}
+usm_details <-
+  get_param_xml(file.path(javastics, "example", "usms.xml"),
+    select = "usm", select_value = usm_name
+  )[[1]]
+```
+```{r, echo=FALSE}
+precomputed <- get_or_assign_var("usm_details", precomputed, params$eval_vignette, environment())
+```
+```{r}
+usm_details
+```
+
+As you can see, a USM spans two calendar years, (here, 1994 and 1995):
+```{r, eval=FALSE, echo=FALSE}
+# as of December 2026, no such function exists: see issue #203 in SticsRFiles
+# years <- get_years(workspace, "usms.xml", usm_name) # as.vector(years[usm_name,])
+```
+```{r}
+years <- c("year1" = 1994, "year2" = 1995)
+```
+
+The fields `datedebut` and `datefin` indicates the start and end dates of the USM, respectively:
+```{r, eval=FALSE}
+get_param_info(c("^datedebut$", "^datefin$"))
+```
+```{r, echo=FALSE}
+knitr::kable(get_param_info(c("^datedebut$", "^datefin$")))
+```
+
+Importantly, these dates are given in *Julian days*: "1" corresponds to January 1 of the first simulated year and "730" corresponds to December 31 of the second simulated year.
+
+To easily convert dates back and forth, you can use the following functions:
+```{r}
+compute_date_from_day(day = 290, start_year = 1994)
+compute_day_from_date(date = as.Date("1994-10-17"), start_year = 1994)
+compute_date_from_day(day = 700, start_year = 1994)
+```
+
+In this vignette, as we chose the USM named `"wheat"` which corresponds to winter wheat in France, the simulation was started mid-October and lasted until December of the next year, so as to encompass the whole crop cycle from sowing to harvest.
+
+The other fields of the `usms.xml` file are described in section 3.4.1 of the JavaSTICS documentation.
+
+### Management
+
+```{r, echo=FALSE}
+## TODO: move this to SticsRFiles
+get_formalism_list <- function(file, javastics) {
+  library(XML)
+  if (!missing(file)) {
+    stopifnot(
+      file.exists(file),
+      length(file) == 1
+    )
+  } else {
+    stopifnot(!missing(javastics))
+    file <- file.path(javastics, "example", "Ble_tec.xml")
+  }
+  out <- list()
+  xml <- xmlParse(file)
+  root <- xmlRoot(xml)
+  # list_formalisms <- xmlChildren(root)
+  unlist(xmlSApply(root, xmlGetAttr, "nom"))
+}
+```
+
+The management file (`".tec"`) contains several formalisms:
+```{r, eval=params$eval_vignette == "run"}
+tec_forms <- get_formalism_list(file.path(workspace, usm_details$ftec[1]))
+```
+```{r, echo=FALSE}
+precomputed <- get_or_assign_var("tec_forms", precomputed, params$eval_vignette, environment())
+```
+```{r}
+tec_forms
+```
+
+Let us look at the "fertilization" formalism here:
+```{r, eval=params$eval_vignette == "run"}
+tec_ferti <- get_param_xml(
+  file.path(workspace, usm_details$ftec[1]),
+  select = "formalisme", select_value = "fertilisation"
+)
+```
+```{r, echo=FALSE}
+precomputed <- get_or_assign_var("tec_ferti", precomputed, params$eval_vignette, environment())
+```
+```{r}
+tec_ferti
+```
+We can easily get more details about some of these parameters:
+```{r, eval=params$eval_vignette == "run"}
+params_ferti <- get_param_info(c("^engrais$", "absolute", "julapN"))
+```
+```{r, echo=FALSE}
+precomputed <- get_or_assign_var("params_ferti", precomputed, params$eval_vignette, environment())
+```
+```{r, eval=FALSE}
+params_ferti
+```
+```{r, echo=FALSE}
+knitr::kable(params_ferti)
+```
+
+This tells us that ammonium nitrate was applied three times, for a total quantity of 100 kg.ha-1, in February, March and April:
+```{r}
+compute_date_from_day(day = c(417, 447, 482), start_year = 1994)
+```
+
+
+### Soil
+
+The soil file contains several soils:
+```{r, eval=params$eval_vignette == "run"}
+soil_forms <- get_formalism_list(file.path(javastics, "example", "sols.xml"))
+```
+```{r, echo=FALSE}
+precomputed <- get_or_assign_var("soil_forms", precomputed, params$eval_vignette, environment())
+```
+```{r}
+soil_forms
+```
+Let us look at the chosen soil "solble":
+```{r, eval=params$eval_vignette == "run"}
+solble <- get_param_xml(
+  file.path(javastics, "example", "sols.xml"),
+  select = "sol", select_value = "solble"
+)
+```
+```{r, echo=FALSE}
+precomputed <- get_or_assign_var("solble", precomputed, params$eval_vignette, environment())
+```
+```{r}
+length(solble[[1]])
+head(solble[[1]])
+```
+As above, we can easily get more details about these parameters:
+```{r, eval=params$eval_vignette == "run"}
+params_solble <- get_param_info(c("argi", "norg"))
+```
+```{r, echo=FALSE}
+precomputed <- get_or_assign_var("params_solble", precomputed, params$eval_vignette, environment())
+```
+```{r, eval=FALSE}
+params_solble
+```
+```{r, echo=FALSE}
+knitr::kable(params_solble)
+```
+
+### Phenology
+
+An important phenological stage for small-grain cereals is called "IAMF" in STICS, that corresponds to the "one-centimeter ear" stage (BBCH 30).
+
+In STICS, it can be a *variable*, in which case its value will be simulated:
+```{r, eval=FALSE}
+get_var_info("iamf")
+```
+```{r, echo=FALSE}
+knitr::kable(get_var_info("iamf"))
+```
+
+But it can also be a *parameter*, in which case its value needs to be given before the simulation:
+```{r, eval=FALSE}
+get_param_info("iamf")
+```
+```{r, echo=FALSE}
+knitr::kable(get_param_info("iamf"))
+```
+
+The content of the "file" column ("PARTEC") indicates that this parameter value can be found in the management file:
+```{r, eval=params$eval_vignette == "run"}
+form_pheno_stages <- get_param_xml(file.path(workspace, usm_details$ftec[1]),
+  select = "formalisme",
+  select_value = "phenological stages"
+)
+```
+
+```{r, echo=FALSE}
+precomputed <- get_or_assign_var("form_pheno_stages", precomputed, params$eval_vignette, environment())
+```
+
+```{r}
+unlist(form_pheno_stages)
+```
+
+The value can be directly retrieved (as a Julian day) and further converted into a calendar date:
+```{r, eval=params$eval_vignette == "run"}
+iamf <- unlist(get_param_xml(file.path(workspace, usm_details$ftec[1]), "iamf"))
+```
+
+```{r, echo=FALSE}
+precomputed <- get_or_assign_var("iamf", precomputed, params$eval_vignette, environment())
+```
+
+```{r}
+iamf
+compute_date_from_day(day = iamf, start_year = years["year1"])
+```
+
+Mid-March seems indeed reasonable.
+
+## Convert XML into TXT
+
+The last step before running the simulation consists in converting the input XML files used by JavaSTICS into text files that STICS can use.
+
+Currently, the workspace contains several files as well as a single directory, named `"plant"`, that with the species and genotype-specific parameters:
+```{r, eval=params$eval_vignette == "run"}
+list_wksp_0 <- list.files(workspace, recursive = TRUE)
+```
+
+```{r, echo=FALSE}
+precomputed <- get_or_assign_var("list_wksp_0", precomputed, params$eval_vignette, environment())
+```
+
+```{r}
+list_wksp_0
+```
+
+The following function will convert the XML files into their text equivalent:
+```{r, eval=params$eval_vignette == "run"}
+gen_usms_xml2txt(javastics, workspace, usm = usm_name)
+```
+
+As you can see below, the workspace now contains a new directory, named by the USM, which only contains text files:
+```{r, eval=params$eval_vignette == "run"}
+list_wksp_1 <- list.files(workspace, recursive = TRUE)
+```
+
+```{r, echo=FALSE}
+precomputed <- get_or_assign_var("list_wksp_1", precomputed, params$eval_vignette, environment())
+```
+
+```{r}
+list_wksp_1
+```
+
+## Choose output variables
+
+In the conversion process, a file (compulsorily named `"var.mod"`) was also generated.
+It contains a default list of variables that will be saved by STICS during the simulation.
+```{r, eval=params$eval_vignette == "run"}
+var_mod_0 <- readLines(file.path(workspace, usm_name, "var.mod"))
+```
+
+```{r, echo=FALSE}
+precomputed <- get_or_assign_var("var_mod_0", precomputed, params$eval_vignette, environment())
+```
+
+```{r}
+var_mod_0
+```
+
+If you are interested in other variables not included in this default list, you need to append them to this file.
+For instance, if you are used to conduct field trials, you may want variables that are commonly phenotyped, such as several important developmental stages, as well as LAI/GAI, height, above-ground biomass and grain weight.
+It is also the occasion to add more variables you are interested in and that STICS will simulate (variables already in the default list will not be added twice).
+
+```{r}
+devPars <- c(
+  "iplt", "iger", "ilev", "iamf", "ilax",
+  "iflo", "idrp", "ilan", "imat", "irec"
+)
+dev_vars <- paste0(devPars, "s")
+varsToAdd <- c(
+  dev_vars,
+  "lai_n", "leai", "hauteur", "masec_n", "mafruit",
+  "mafeuil", "mafeuilverte",
+  "matigestruc"
+)
+```
+
+```{r, eval=params$eval_vignette == "run"}
+gen_varmod(workspace,
+  var = varsToAdd,
+  file_name = file.path(usm_name, "var.mod"),
+  append = TRUE
+)
+```
+
+
+
+# Run the simulation
+
+```{r, eval=params$eval_vignette == "run"}
+wrapper_options <- stics_wrapper_options(javastics, workspace = workspace, parallel = FALSE)
+wrap <- stics_wrapper(wrapper_options)
+```
+
+
+
+# Explore the outputs
+
+## Retrieve observed and simulated data
+
+The simulation outputs will be saved as a list of data frame, one per USM.
+The observations, if any, can be retrieved in a similar way.
+```{r, eval=params$eval_vignette == "run"}
+sim <- get_sim(workspace, usm = usm_name)
+obs <- get_obs(workspace, usm = usm_name)
+```
+
+```{r, echo=FALSE}
+precomputed <- get_or_assign_var(c("sim", "obs"), precomputed, params$eval_vignette, environment())
+```
+
+```{r}
+str(sim, list.len = 10)
+str(obs)
+```
+
+## Plot observed and simulated data
+
+```{r, fig.width=14, eval=params$eval_auto_vignette}
+plot(sim, var = c("masec_n", "hauteur", "lai_n"), obs = obs)[[usm_name]] + theme_bw()
+```
+
+## Add developmental stages
+
+First we need to retrieve the dates of the developmental stages we are interested in:
+```{r, eval=params$eval_auto_vignette}
+(dev_stages <- get_dev_stages(sim, dev_vars))
+```
+
+And then we can add them to the plot:
+```{r, fig.width=14, eval=params$eval_auto_vignette}
+colnames(dev_stages[[usm_name]])[1] <- "stage"
+plot(sim, var = c("masec_n", "hauteur", "lai_n"), obs = obs)[[usm_name]] +
+  geom_vline(data = dev_stages[[usm_name]], aes(xintercept = Date, color = stage)) +
+  theme_bw()
+```
+
+
+
+# Play with the inputs
+
+## Change the sowing density
+
+Wheat, as many other plant species, is well-known to quickly reach a plateau of biomass production when plant density increases, the so-called "law" of constant final yield (CFY).
+
+```{r, eval=FALSE}
+get_param_info(keyword = "sowing density")
+```
+```{r, echo=FALSE}
+knitr::kable(get_param_info(keyword = "sowing density"))
+```
+
+As indicated in the "file" column in the above table, the "tec" file needs to be modified.
+Below, we will explore the range of possible sowing densities, and run STICS for each of them.
+
+### Run the simulations
+
+```{r}
+new_densities <- unique(c(
+  seq(5, 50, by = 5),
+  seq(50, 500, by = 25)
+))
+param_values <- data.frame(densitesem = new_densities)
+```
+
+```{r, eval=params$eval_vignette == "run"}
+wrapper_options <- stics_wrapper_options(javastics, workspace = workspace, verbose = FALSE)
+system.time(
+  wrap_densitesem <- stics_wrapper(wrapper_options, param_values)
+)
+```
+```{r, echo=FALSE}
+precomputed <- get_or_assign_var("wrap_densitesem", precomputed, params$eval_vignette, environment())
+```
+
+### Reformat the output
+
+First, we add a new column, with the value of sowing density used in each simulation:
+```{r}
+wrap_densitesem$sim_list[[usm_name]]$densitesem <-
+  rep(param_values$densitesem,
+    each = length(unique(wrap_densitesem$sim_list[[usm_name]]$Date))
+  )
+```
+
+Then, we extract the biomass at harvest:
+```{r}
+colsToKeep <- c("densitesem", "Date", "irecs", "masec_n", "mafruit")
+datCFY <- wrap_densitesem$sim_list[[usm_name]][, colsToKeep]
+rowsToKeep <- c()
+for (densitesem in unique(sort(datCFY$densitesem))) {
+  is_densitesem <- (datCFY$densitesem == densitesem)
+  harvest_Julian <- as.integer(names(table(datCFY[is_densitesem, "irecs"]))[2])
+  rowsToKeep <- c(
+    rowsToKeep,
+    which(is_densitesem & datCFY$irecs == harvest_Julian)[1]
+  )
+}
+datCFY <- datCFY[rowsToKeep, ]
+rownames(datCFY) <- NULL
+knitr::kable(head(datCFY))
+```
+
+### Plot the "law" of CFY
+
+```{r, fig.width=12}
+ggplot(datCFY) +
+  aes(x = densitesem, y = masec_n) +
+  geom_smooth(formula = y ~ x, method = "loess", span = 0.4) +
+  geom_point(size = 2) +
+  scale_x_continuous(breaks = seq(0, 2000, by = 100)) +
+  labs(title = usm_name) +
+  theme_bw()
+```
+
+## Change the nitrogen fertilization
+
+Let us now add a new simulation without any nitrogen fertilization, and compare it with the initial simulation above.
+
+### Option 1
+
+```{r, eval=FALSE}
+new_usm_name <- "Ble_ferti-N0"
+outF <- file.path(workspace, paste0(new_usm_name, "_tec.xml"))
+if (file.exists(outF)) file.remove(outF)
+set_param_xml(
+  file.path(workspace, usm_details$ftec[1]),
+  "absolute_value/%", c(0, 0, 0),
+  outF
+)
+Sys.glob(file.path(workspace, "*_tec.xml"))
+
+file.copy(
+  from = file.path(workspace, "usms.xml"),
+  to = file.path(workspace, "init_usms.xml")
+)
+initial_doseN <- tec_ferti[[1]][["absolute_value/%"]]
+param_df <- data.frame(
+  usm_name = c(usm_name, new_usm_name),
+  doseN_1 = c(initial_doseN[1], 0),
+  doseN_2 = c(initial_doseN[2], 0),
+  doseN_3 = c(initial_doseN[3], 0)
+)
+gen_usms_xml(file.path(workspace, "usms.xml"),
+  param_df,
+  template = file.path(workspace, "init_usms.xml")
+)
+get_usms_list(file.path(workspace, "usms.xml"))
+gen_usms_xml2txt(javastics, workspace)
+
+wrapper_options <- stics_wrapper_options(javastics, workspace = workspace, verbose = FALSE)
+system.time(
+  wrap_doseN <- stics_wrapper(wrapper_options)
+)
+```
+
+### Option 2
+
+```{r, eval=FALSE}
+## param name in xml : absolute_value/%
+## param name in txt : doseN_i
+## TODO: fix this
+initial_doseN <- tec_ferti[[1]][["absolute_value/%"]]
+param_values <- data.frame(
+  doseN_1 = c(initial_doseN[1], 0),
+  doseN_2 = c(initial_doseN[2], 0),
+  doseN_3 = c(initial_doseN[3], 0)
+)
+
+wrapper_options <- stics_wrapper_options(javastics, workspace = workspace, verbose = FALSE)
+system.time(
+  wrap_doseN <- stics_wrapper(wrapper_options, param_values)
+)
+```
+```{r, echo=FALSE, eval=FALSE}
+precomputed <- get_or_assign_var("wrap_N0", precomputed, params$eval_vignette, environment())
+```
+
+
+
+TODO
+
+
+
+
+```{r, eval=params$eval_vignette == "run", echo=FALSE}
+output_dir_path <- file.path(getwd(), "..", "inst", "extdata")
+stopifnot(dir.exists(output_dir_path))
+output_file_path <- file.path(output_dir_path, params$precomputedFile)
+if (file.exists(output_file_path)) {
+  tmp <- file.remove(output_file_path)
+}
+saveRDS(precomputed, output_file_path)
+```

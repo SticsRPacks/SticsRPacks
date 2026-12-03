@@ -49,5 +49,6 @@ Remotes:
 Encoding: UTF-8
 Suggests: 
     knitr,
+    rmarkdown,
     testthat
 Config/roxygen2/version: 8.1.1
