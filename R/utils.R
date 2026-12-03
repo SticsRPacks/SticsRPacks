@@ -25,7 +25,8 @@ text_col <- function(x) {
 
 #' List all packages in SticsRPacks
 #'
-#' @param include_self Include SticsRPacks in the list?
+#' @param include_self Logical, TRUE to include the SticsRPacks package
+#' FALSE otherwise
 #' @export
 #' @examples
 #' SticsRPacks_packages()
@@ -71,57 +72,95 @@ get_forge_userpass <- function(type = "public") {
   }
 }
 
-download_javastics <- function(download_url, output_dir = tempdir()) {
-  javastics_dir <- list.files(output_dir,
-    recursive = FALSE,
-    full.names = FALSE,
-    pattern = "^JavaSTICS"
-  )
-  if (length(javastics_dir) == 0) {
-    # get javastics lastest version
-    s <- strsplit(download_url, split = "/")[[1]]
-    zip_name <- s[length(s)]
-    zip_path <- file.path(output_dir, zip_name)
-    user_passwd <- get_forge_userpass("public")
-    system(paste0(
-      "curl -u ",
-      user_passwd,
-      " ",
-      "-k ",
-      download_url,
-      " --output ",
-      zip_path
-    ))
-    utils::unzip(zip_path, exdir = output_dir)
+#' Installing a JavaStics folder to a temporary folder
+#'
+#' @param download_url Url of the JavaStics to download
+#' @param output_dir Target directory where to install Javatics folder
+#'
+#' @returns Th full path of the JavaStics folder
+#'
+#' @keywords internal
+#' @noRd
+#'
+#'
+download_javastics <- function(download_url, output_dir) {
+  if (!dir.exists(output_dir)) dir.create(output_dir)
 
-    if (file.exists(zip_path)) unlink(zip_path)
+  # creating a temporary javastics directory
+  javastics_tmp <- file.path(tempdir(), "javastics_tmp")
+
+  if (dir.exists(javastics_tmp)) {
+    unlink(javastics_tmp, recursive = TRUE, force = TRUE)
+  }
+  dir.create(javastics_tmp)
+
+  # Getting the archive name from the url
+  words <- strsplit(download_url, split = "/")[[1]]
+  zip_name <- words[length(words)]
+  zip_path <- file.path(tempdir(), zip_name)
+
+  # downloading and uncompressing the javastics distribution
+  user_passwd <- get_forge_userpass("public")
+  system(paste0(
+    "curl -u ",
+    user_passwd,
+    " ",
+    "-k ",
+    download_url,
+    " --output ",
+    zip_path
+  ))
+
+  utils::unzip(zip_path, exdir = javastics_tmp)
+
+  unlink(zip_path)
+
+  # getting sud dirs list
+  sub_dir <- list.dirs(
+    javastics_tmp,
+    recursive = FALSE,
+    full.names = FALSE
+  )
+
+  # if the archive contains a JavaSTICS subdirectory
+  if (any(grepl("JavaSTICS", sub_dir, fixed = TRUE))) {
+    javastics_src_dir <- file.path(javastics_tmp, sub_dir)
+    install_dir <- sub_dir
+  } else {
+    javastics_src_dir <- javastics_tmp
+    # The archive contains the JavaSTICS files
+    install_dir <- gsub(
+      pattern = "(.*)\\.zip",
+      zip_name,
+      replacement = "\\1"
+    )
   }
 
-
-  # javastics_dir <-  gsub(pattern = "(.*)/(.*)\\.zip$",
-  #                        x = download_url, replacement = "\\2")
-
-
-  # zip_path <- file.path(output_dir, paste0(javastics_dir, ".zip"))
-  # output_path <- file.path(output_dir, javastics_dir)
-  # if (!dir.exists(file.path(output_dir, javastics_dir))) {
-  #
-  # }
-
-  # if (file.exists(zip_path)) unlink(zip_path)
-
-  javastics_dir <- list.files(output_dir,
-    recursive = FALSE,
-    full.names = FALSE,
-    pattern = "^JavaSTICS"
+  # setting the javastics installation path
+  javastics_path <- file.path(
+    output_dir,
+    install_dir
   )
 
-  return(file.path(output_dir, javastics_dir))
+  # already exists
+  if (
+    install_dir %in%
+      list.dirs(output_dir, recursive = FALSE, full.names = FALSE)
+  ) {
+    if (length(list.files(javastics_path)) > 0) {
+      return(javastics_path)
+    }
+  }
+
+  # moving files to the install target
+  file.rename(javastics_src_dir, javastics_path)
+
+  javastics_path
 }
 
 get_java_version <- function(cmd = "java") {
   version <- NULL
-  if (SticsRFiles:::is_unix()) {
+  if (SticsRFiles:::is_unix() | SticsRFiles:::is_mac()) {
     version_str <-
       suppressWarnings(
         system(
@@ -181,23 +220,26 @@ check_java_version <- function(java_target) {
   java_version <- get_java_version(cmd = java)
 
   if (is.null(java_version)) {
-    stop("A java version 11 must be installed")
+    stop("A java version ", java_version, " must be installed")
   }
-
 
   if (java_version < as.numeric(java_target)) {
     stop(
       "The default system java virtual machine is ",
-      system(paste(java, "-version 2>&1"),
-        intern = TRUE
-      )[1],
-      "\nA java ", java_target, " version installation is needed for running JavaSTICS, \n",
+      system(paste(java, "-version 2>&1"), intern = TRUE)[1],
+      "\nA java ",
+      java_target,
+      " version installation is needed for running JavaSTICS, \n",
       "or as an alternate version and the java path can be set\n",
       "in the .Renviron file, as for example: \n",
-      paste0("JAVA=\"/usr/lib/jvm/java-", java_target, "-openjdk-amd64/bin/java\"")
+      paste0(
+        "JAVA=\"/usr/lib/jvm/java-",
+        java_target,
+        "-openjdk-amd64/bin/java\""
+      )
     )
   }
 
   # returning java command
-  return(java)
+  java
 }
